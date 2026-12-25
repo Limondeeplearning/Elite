@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Sprint and jump tracker</title>
-<meta name="claude:search" content="A camera tool that measures sprint times from 10 m to 100 m with splits, sprint speed, vertical jump height and broad jump distance from a video. Record or choose a clip; it finds the athlete, detects slow motion, marks take-off, landing and gate crossings, and lets you correct each mark frame by frame. Results are saved per athlete. Black and grey with green accents. Also: jump height app, speed gun, timing gates, combine test.">
+<meta name="claude:search" content="A camera tool that measures sprint times from 10 m to 100 m with splits, sprint speed, vertical jump height and broad jump distance from a video. Record or choose a clip; it finds the athlete, detects slow motion, marks take-off, landing and gate crossings, and lets you trim the clip and correct each mark frame by frame. Results are saved per athlete. Black and grey with green accents. Also: jump height app, speed gun, timing gates, combine test.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <style>
@@ -53,6 +53,11 @@ header{background:var(--bg)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-block:18px 14px;justify-content:center}.live .chips{justify-content:start}.chips .btn{padding-inline:14px}.chips .btn[aria-pressed=true]{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 @media(max-width:560px){#plan .two{grid-template-columns:minmax(0,1fr)}}
 #plan .two{text-align:left}#plan .hint{margin-top:10px;margin-inline:auto}.live #plan .hint{margin-inline:0}
+#trim{margin-top:18px;text-align:left}#trim h2{font-size:26px}#trim .two{margin-block:18px 10px}#trimtxt{font-variant-numeric:tabular-nums}
+#strip{position:relative;height:64px;margin:14px 12px 10px;touch-action:none;cursor:grab;user-select:none}#frames{width:100%;height:100%;display:block;border-radius:6px;opacity:.5}
+#sel{position:absolute;inset-block:-3px;border:3px solid var(--accent);border-radius:6px;background:#3ddc6f26;pointer-events:none}#head{position:absolute;inset-block:-6px;width:2px;margin-left:-1px;background:var(--ink);pointer-events:none}
+#strip button{position:absolute;top:-6px;bottom:-6px;width:20px;margin-left:-10px;padding:0;border:0;border-radius:6px;background:var(--accent);cursor:ew-resize}#strip button::after{content:"";position:absolute;inset:26px 9px;background:var(--on)}
+#cap{margin:12px auto 0}.live #cap{margin-inline:0}
 #splits{width:100%;border-collapse:collapse;margin-top:16px}#splits td{padding:8px 0;border-top:1px solid var(--line)}#splits td:nth-child(2){color:var(--soft);font-size:14px}#splits td:last-child{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}#splits .finish td:last-child{color:var(--accent)}#splits .estimate td{color:var(--soft);font-weight:400}
 #curve{width:100%;height:150px;display:block;margin-top:10px}
 .mark{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding-block:10px;border-top:1px solid var(--line)}.mark .btn{padding-inline:14px}
@@ -78,22 +83,25 @@ summary{cursor:pointer;font-weight:600;min-height:32px}details>*+*{margin-top:12
   <div class="row" id="steps" hidden><button class="btn" id="back" aria-label="Back one frame">−1</button><button class="btn" id="play">Play</button><button class="btn" id="fwd" aria-label="Forward one frame">+1</button><input type="range" id="seek" min="0" max="1" step="0.0001" aria-label="Position in clip"><span id="tc"></span></div>
   <div class="row" id="live" hidden><button class="btn go" id="shoot">Start recording</button><button class="btn" id="flip">Switch camera</button><button class="btn" id="camoff">Close camera</button>
    <label class="f">Countdown <select id="delay"><option value="0">None</option><option value="5" selected>5 seconds</option><option value="10">10 seconds</option></select></label>
-   <label class="f">Record for <select id="len"><option value="4">4 seconds</option><option value="6" selected>6 seconds</option><option value="12">12 seconds</option></select></label></div>
+   <label class="f">Record for <select id="len"><option value="4">4 seconds</option><option value="6" selected>6 seconds</option><option value="10">10 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option></select></label></div>
   <div id="bar" hidden><i></i></div><p id="status" role="status"></p>
+  <div id="trim" class="card" hidden><h2>Part to scan</h2>
+   <div id="strip"><canvas id="frames"></canvas><div id="sel"></div><i id="head"></i><button id="ta" role="slider" aria-label="Start of the part to scan" aria-valuemin="0"></button><button id="tb" role="slider" aria-label="End of the part to scan" aria-valuemin="0"></button></div>
+   <p id="trimtxt" class="hint"></p>
+   <div class="row"><button class="btn go" id="again">Scan this part</button><button class="btn" id="fromhere">Start at this frame</button><button class="btn" id="tohere">End at this frame</button></div>
+   <div class="two"><label class="f"><span>Clip plays at</span><select id="slow"><option value="0">Detect</option><option value="1">Normal speed</option><option value="2">2× slower</option><option value="4">4× slower</option><option value="8">8× slower</option><option value="16">16× slower</option></select></label><label class="f"><span>Frames per second</span><select id="fps"><option value="0">Detect</option><option>24</option><option>25</option><option>30</option><option>50</option><option>60</option><option>120</option><option>240</option></select></label></div><p class="hint">If the clip is slow motion, say by how much and a longer part can be scanned. Jumps work it out while scanning.</p></div>
   <div id="plan" hidden><div class="chips" id="chips" role="group" aria-label="Sprint distance"></div>
    <div class="two"><label class="f"><span>How it’s filmed</span><select id="film"><option value="still">Phone still, both cones in view</option><option value="follow">Phone follows the runner</option></select></label>
    <label class="f" id="clockbox"><span>Clock starts</span><select id="clock"><option value="move">At the first movement</option><option value="gate">When the body crosses the start</option></select></label></div><p class="hint" id="planhint"></p></div>
   <label class="f" id="distbox" style="margin-top:14px;text-align:left"><span id="distlab"></span><input id="dist" type="number" inputmode="decimal" min="0.1" step="any"></label>
-  <div class="row" id="source"><label class="btn go">Choose or film a clip<input class="sr" type="file" id="file" accept="video/*"></label><button class="btn" id="cam">Use this device’s camera</button><button class="btn" id="again" hidden>Find marks again</button></div>
+  <div class="row" id="source"><label class="btn go">Choose or film a clip<input class="sr" type="file" id="file" accept="video/*"></label><button class="btn" id="cam">Use this device’s camera</button></div>
+  <p class="hint" id="cap"></p>
  </section>
  <dl class="stats"><div><dt>32</dt><dd>real jump videos used to test it</dd></div><div><dt>2.1<i> cm</i></dt><dd>average gap to hand-marked jumps</dd></div><div><dt>0</dt><dd>videos uploaded. Clips stay on your device</dd></div></dl>
  <section id="panel">
   <div class="card stack"><div id="result" hidden><h2 id="rname"></h2><div id="big"></div><p id="rnote" class="hint"></p><dl class="facts" id="facts"></dl><table id="splits"></table><svg id="curve" hidden role="img" aria-label="Speed over time"></svg></div>
    <div id="marks" hidden></div>
    <div id="savebox" class="stack" hidden><label class="f"><span>Athlete</span><input id="athlete" list="names" autocomplete="off" placeholder="Name"></label><datalist id="names"></datalist><button class="btn go" id="save">Save result</button></div></div>
-  <details class="card"><summary>Slow motion and frame rate</summary><p class="hint">For jumps, slow motion is worked out from how fast the body falls. For sprints, say here if the clip plays slowed down.</p>
-   <div class="two"><label class="f"><span>Clip plays at</span><select id="slow"><option value="0">Detect</option><option value="1">Normal speed</option><option value="2">2× slower</option><option value="4">4× slower</option><option value="8">8× slower</option><option value="16">16× slower</option></select></label>
-   <label class="f"><span>Frames per second</span><select id="fps"><option value="0">Detect</option><option>24</option><option>25</option><option>30</option><option>50</option><option>60</option><option>120</option><option>240</option></select></label></div></details>
  </section>
 </div></header>
 <section class="sec" style="background:var(--card)"><div class="in"><h2>How to film it</h2><ol id="how"></ol></div></section>

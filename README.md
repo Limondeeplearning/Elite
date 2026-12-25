@@ -6,6 +6,22 @@ A web app that measures sprints, vertical jumps and broad jumps from a video. It
 - **Vertical jump:** height from time in the air. Slow-motion clips are detected and corrected.
 - **Broad jump:** toe to heel, using a tape in the shot for scale.
 
+## Trimming and length limits
+
+After you choose a video, pick the part to scan. The original file is not changed. The longest part, in real time, is:
+
+| Test | Limit |
+| --- | --- |
+| 10 m | 8 s |
+| 20 m | 10 s |
+| 30 m | 12 s |
+| 40 yd | 14 s |
+| 60 m | 20 s |
+| 100 m | 30 s |
+| Vertical or broad jump | 10 s |
+
+Other distances fall in between. If you set "Clip plays at" for a slow-motion video, the limit grows to match. The limits are in `CAPS` and `JUMP_CAP` in `app.js`.
+
 ## Put it online with GitHub Pages
 
 1. Upload everything in this folder to a repository, keeping the `vendor` folder. `index.html` must be at the top level.

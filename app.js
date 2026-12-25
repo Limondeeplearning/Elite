@@ -75,12 +75,12 @@ async function detectDt() {
 
 // ---------- loading a clip
 let token = 0;
-async function openClip(blob) {
+async function openClip(blob, recorded) {
   closeCam(); const my = ++token; S.busy++;
   try {
     if (S.clip) URL.revokeObjectURL(S.clip.url);
     const url = URL.createObjectURL(blob);
-    S.clip = null; S.samples = []; S.marks = {}; S.manual = {}; S.set = {}; S.geo = {}; S.saved = false;
+    S.clip = null; S.samples = []; S.marks = {}; S.manual = {}; S.set = {}; S.geo = {}; S.saved = false; S.scanned = false; S.jump = S.run = null; S.trim = null;
     say('Opening the clip…'); $('scene').style.display = 'none'; v.hidden = false; over.hidden = true;
     await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('format')); setTimeout(() => no(new Error('slow')), 30000); v.srcObject = null; v.src = url; v.load(); });
     if (!isFinite(v.duration)) { v.currentTime = 1e7; await new Promise(r => { v.ondurationchange = () => isFinite(v.duration) && r(); setTimeout(r, 3000); }); v.ondurationchange = null; }
@@ -91,16 +91,78 @@ async function openClip(blob) {
     const st = $('stage').style; st.aspectRatio = `${S.clip.W}/${S.clip.H}`; st.width = `min(100%, calc(72vh * ${S.clip.W / S.clip.H}))`;
     over.setAttribute('viewBox', `0 0 ${S.clip.W} ${S.clip.H}`); defaults();
     const found = await detectDt(); S.autoDt = found; S.dt = +$('fps').value ? 1 / $('fps').value : found ?? 1 / 30;
-    await seek(0); layout();
+    await seek(0); S.trimBy = false; fitTrim(); await film(my); await seek(S.trim.a); layout();
   } catch (e) {
     S.clip = null; layout(); say(e.message === 'format' ? 'This browser cannot play that video. Try an MP4 (H.264) clip.' : 'That clip took too long to open. Try a shorter one.', true); return;
   } finally { S.busy--; layout(); }
-  if (my === token) await analyse();
+  if (my !== token) return;
+  // A clip just recorded here is already the right length, so it is scanned at once. Others are trimmed first.
+  if (recorded && S.clip.dur <= limit() + .5) await analyse();
+  else say(S.clip.dur > limit() + .05 ? `This clip is ${secs(S.clip.dur)} long. ${follow() ? 'Pick' : 'Only'} ${follow() ? 'the part with the run' : `${secs(limit())} can be scanned at once`}, so slide the green box over the ${S.test === 'sprint' ? 'run' : 'jump'}.` : 'Trim away what you do not need, or go ahead with the whole clip.');
 }
 function defaults() {
   const { W, H } = S.clip;
   S.geo = { g1: { x: W * .2, y: H / 2 }, g2: { x: W * .8, y: H / 2 }, s1: { x: W * .25, y: H * .88 }, s2: { x: W * .75, y: H * .88 }, toe: { x: W * .35, y: H * .8 }, heel: { x: W * .65, y: H * .8 } };
 }
+
+// ---------- choosing the part to scan
+// Longest part, in real seconds, by sprint distance. Distances in between are read off the same line.
+const CAPS = [[10, 8], [20, 10], [30, 12], [40 * YD, 14], [60, 20], [100, 30]], JUMP_CAP = 10;
+function cap() {
+  if (S.test !== 'sprint') return JUMP_CAP;
+  const d = S.dist.sprint; if (!(d > 10)) return CAPS[0][1];
+  for (let i = 1; i < CAPS.length; i++) if (d <= CAPS[i][0] + .01) { const [a, p] = CAPS[i - 1], [b, q] = CAPS[i]; return Math.round(p + (q - p) * Math.min(1, (d - a) / (b - a))); }
+  return Math.min(90, Math.round(30 * d / 100));
+}
+const limit = () => cap() * (S.slowSet || 1);      // slowed clips play for longer than the real thing
+const secs = s => (s < 9.95 && Math.abs(s - Math.round(s)) > .05 ? s.toFixed(1) : Math.round(s)) + ' s';
+function fitTrim(hold = 'a') {
+  if (!S.clip) return; const max = Math.min(limit(), S.clip.dur), min = Math.min(.5, S.clip.dur);
+  if (!S.trim || !S.trimBy) { S.trim = { a: 0, b: max }; return; }
+  let { a, b } = S.trim; a = clamp(a, 0, S.clip.dur - min); b = clamp(b, min, S.clip.dur);
+  if (b - a < min) hold === 'a' ? b = a + min : a = b - min;
+  if (b - a > max) hold === 'a' ? b = a + max : a = b - max;
+  S.trim = { a, b };
+}
+async function film(my) {                             // a strip of small pictures to aim by
+  const c = $('frames'), n = 8, x = c.getContext('2d'); c.width = 960; c.height = 108; x.fillStyle = '#363836'; x.fillRect(0, 0, c.width, c.height);
+  const { W, H, dur } = S.clip, w = c.width / n, k = Math.max(w / W, c.height / H);
+  for (let i = 0; i < n; i++) { await seek(dur * (i + .5) / n); if (my !== token || !S.clip) return; x.drawImage(v, (W - w / k) / 2, (H - c.height / k) / 2, w / k, c.height / k, i * w, 0, w, c.height); }
+}
+function drawTrim() {
+  if (!S.clip || !S.trim) return; const { a, b } = S.trim, D = S.clip.dur, real = x => (x / (S.slowSet || 1));
+  $('sel').style.left = a / D * 100 + '%'; $('sel').style.width = (b - a) / D * 100 + '%';
+  for (const [id, x] of [['ta', a], ['tb', b]]) { const e = $(id); e.style.left = x / D * 100 + '%'; e.setAttribute('aria-valuemax', D.toFixed(1)); e.setAttribute('aria-valuenow', x.toFixed(1)); e.setAttribute('aria-valuetext', x.toFixed(1) + ' seconds'); }
+  $('trimtxt').textContent = `${a.toFixed(1)} s to ${b.toFixed(1)} s of ${D.toFixed(1)} s. Selected ${(b - a).toFixed(1)} s, limit ${secs(limit())}${S.slowSet > 1 ? ` (${secs(cap())} of real time)` : ''}.`;
+}
+let want = null, peeking = false;
+async function peek(t) { want = t; if (peeking) return; peeking = true; while (want != null) { const t = want; want = null; await show(t); } peeking = false; }
+function setTrim(a, b, hold) { S.trimBy = true; S.trim = { a, b }; fitTrim(hold); drawTrim(); }
+let grab = null;
+$('strip').addEventListener('pointerdown', e => {
+  if (S.busy || !S.clip) return; const r = $('strip').getBoundingClientRect(), t = (e.clientX - r.left) / r.width * S.clip.dur, near = 26 / r.width * S.clip.dur, { a, b } = S.trim;
+  const da = Math.abs(t - a), db = Math.abs(t - b); let k = da <= near || db <= near ? (da < db || (da === db && t < a) ? 'a' : 'b') : t > a && t < b ? 'm' : null;
+  if (!k) { const w = b - a; a0(clamp(t - w / 2, 0, S.clip.dur - w), w); k = 'm'; }
+  // With the whole clip picked there is nothing to slide, so the nearer end is taken instead.
+  if (k === 'm' && S.trim.b - S.trim.a > S.clip.dur - .05) k = da < db ? 'a' : 'b';
+  grab = { k, t, a: S.trim.a, b: S.trim.b, id: e.pointerId }; $('strip').setPointerCapture(e.pointerId); e.preventDefault();
+});
+function a0(a, w) { setTrim(a, a + w, 'a'); peek(a); }
+$('strip').addEventListener('pointermove', e => {
+  if (!grab || e.pointerId !== grab.id) return; const r = $('strip').getBoundingClientRect(), d = (e.clientX - r.left) / r.width * S.clip.dur - grab.t, w = grab.b - grab.a;
+  if (grab.k === 'm') a0(clamp(grab.a + d, 0, S.clip.dur - w), w);
+  else if (grab.k === 'a') { setTrim(Math.min(grab.a + d, grab.b - .5), grab.b, 'a'); peek(S.trim.a); }
+  else { setTrim(grab.a, Math.max(grab.b + d, grab.a + .5), 'b'); peek(S.trim.b); }
+});
+for (const n of ['pointerup', 'pointercancel']) $('strip').addEventListener(n, () => { grab = null; });
+for (const [id, k] of [['ta', 'a'], ['tb', 'b']]) $(id).addEventListener('keydown', e => {
+  const d = { ArrowLeft: -.1, ArrowDown: -.1, ArrowRight: .1, ArrowUp: .1, PageDown: -1, PageUp: 1 }[e.key]; if (!d || S.busy || !S.clip) return; e.preventDefault();
+  const t = { ...S.trim }; t[k] += d; if (t.b - t.a < .5) return; setTrim(t.a, t.b, k); peek(S.trim[k]);
+});
+$('fromhere').onclick = () => { const t = S.now ?? 0; setTrim(t, Math.max(S.trim.b, t + .5), 'a'); };
+$('tohere').onclick = () => { const t = S.now ?? 0; setTrim(Math.min(S.trim.a, t - .5), t, 'b'); };
+// Limits move with the distance, the test and the clip speed.
+const replan = () => { if (S.clip) { fitTrim(); drawTrim(); } };
 
 // ---------- finding the athlete
 const progress = p => { $('bar').hidden = p == null; if (p != null) $('bar').firstElementChild.style.width = (p * 100).toFixed(1) + '%'; };
@@ -108,11 +170,11 @@ const tidy = m => [...m.values()].filter(Boolean).sort((a, b) => a.vt - b.vt).ma
 async function analyse() {
   const my = ++token, stop = () => my !== token; S.busy++; layout();
   try {
-    if (follow()) { S.samples = []; S.slow = S.slowSet || 1; S.run = null; report(); return; }
+    fitTrim(); S.scanned = true; if (follow()) { S.samples = []; S.slow = S.slowSet || 1; S.run = null; S.marks = {}; S.manual = {}; report(); await seek(S.trim.a); return; }
     say('Loading the body tracker (about 22 MB the first time)…'); progress(0);
     const model = await loadPose(progress); if (stop()) return;
     S.slow = S.slowSet || 1; S.jump = null; S.marks = {}; S.manual = {};
-    const LIMIT = 40, dur = Math.min(S.clip.dur, LIMIT), seen = new Map(); let last = null, lastT = 0;
+    const { a: from0, b: dur } = S.trim, span = dur - from0, seen = new Map(); let last = null, lastT = 0;
     const scan = async (list, from, to) => {
       for (let i = 0; i < list.length; i++) {
         // Already looked at this frame: no need to visit it again.
@@ -129,16 +191,15 @@ async function analyse() {
       }
       S.samples = tidy(seen);
     };
-    const every = (a, b, step) => { const o = []; for (let t = Math.max(0, a); t < Math.min(dur, b); t += step) o.push(frameAt(t)); return o; };
+    const every = (a, b, step) => { const o = []; for (let t = Math.max(from0, a); t < Math.min(dur, b); t += step) o.push(frameAt(t)); return o; };
     const jump = () => findJump(S.samples.map(p => ({ t: p.vt, lm: p.lm })), { slow: S.slowSet });
-    const note = dur < S.clip.dur - .1 ? ` Only the first ${LIMIT} seconds were searched.` : '';
     say('Following the athlete…');
-    if (S.test === 'sprint') await scan(every(0, dur, Math.max(S.dt, S.slow / 30)), 0, 1);
+    if (S.test === 'sprint') await scan(every(from0, dur, Math.max(S.dt, S.slow / 30)), 0, 1);
     else {
       // A light pass finds the free fall, then every useful frame around it is read.
-      await scan(every(0, dur, Math.max(S.dt, dur / 240, 1 / 15)), 0, .5); if (stop()) return;
+      await scan(every(from0, dur, Math.max(S.dt, span / 240, 1 / 15)), 0, .5); if (stop()) return;
       let j = jump();
-      if (!j || j.partial) { say('Looking closer…'); await scan(every(0, dur, Math.max(S.dt, dur / 600, 1 / 30)), .5, .75); if (stop()) return; j = jump(); }
+      if (!j || j.partial) { say('Looking closer…'); await scan(every(from0, dur, Math.max(S.dt, span / 600, 1 / 30)), .5, .75); if (stop()) return; j = jump(); }
       if (j && !j.partial) {
         S.slow = j.slow; const k = j.slow, near = [...every(j.takeoff - .25 * k, j.landing + .25 * k, Math.max(S.dt, k / 30)), ...every(j.takeoff - .07 * k, j.takeoff + .07 * k, S.dt), ...every(j.landing - .07 * k, j.landing + .07 * k, S.dt)];
         say('Pinning take-off and landing…'); await scan(near.sort((a, b) => a - b), .75, 1); if (stop()) return;
@@ -148,10 +209,14 @@ async function analyse() {
     }
     if (stop()) return;
     if (S.samples.length < 6) { say('No one could be followed in this clip. Step through it and set the two marks by hand.', true); return; }
-    autoMarks(); report(note);
+    autoMarks(); report();
     await seek(frameAt(S.marks.a ?? S.samples[0].vt));
   } catch (e) { console.error(e); if (!stop()) say('The body tracker could not start in this browser. You can still step through the clip and set the marks by hand.', true); }
-  finally { S.busy--; if (!stop()) progress(null); layout(); }
+  finally {
+    S.busy--; if (!stop()) progress(null); layout();
+    // On a phone the number sits below the trim box, so bring it into view.
+    if (!stop() && measure()?.value && $('result').getBoundingClientRect().top > innerHeight * .8) $('result').scrollIntoView({ block: 'center' });
+  }
 }
 const nearest = vt => S.samples.reduce((b, s) => !b || Math.abs(s.vt - vt) < Math.abs(b.vt - vt) ? s : b, null);
 function autoMarks() {
@@ -174,9 +239,9 @@ function footMarks() {
 }
 function report(extra = '') {
   if (follow()) say('Step to the first movement and press Set here for the start. Then do the same for the finish.' + extra);
-  else if (S.test === 'sprint') say((S.set.gates ? S.marks.a != null && S.marks.b != null ? (S.run?.standing && S.clock === 'move' ? 'Run timed from the first movement.' : 'Run timed from the start gate.') : 'The athlete was not seen crossing both gates. Move the gates or set the marks by hand.' : 'Athlete found. Now drag the two gate lines onto your cones.') + extra, S.set.gates && S.marks.b == null);
-  else if (S.jump?.partial) say('The clip starts or ends in mid-air. Film from standing still to standing still, or set the marks by hand.' + extra, true);
-  else if (S.marks.a == null) say('No jump was found: nothing in the clip falls the way a body does. Set take-off and landing by hand, or try another clip.' + extra, true);
+  else if (S.test === 'sprint') say((S.set.gates ? S.marks.a != null && S.marks.b != null ? (S.run?.standing && S.clock === 'move' ? 'Run timed from the first movement.' : 'Run timed from the start gate.') : 'The athlete was not seen crossing both gates in the scanned part. Move the gates or set the marks by hand.' : 'Athlete found. Now drag the two gate lines onto your cones.') + extra, S.set.gates && S.marks.b == null);
+  else if (S.jump?.partial) say('The scanned part starts or ends in mid-air. Pick a part that runs from standing still to standing still, or set the marks by hand.' + extra, true);
+  else if (S.marks.a == null) say('No jump was found: nothing in the scanned part falls the way a body does. Pick another part, or set take-off and landing by hand.' + extra, true);
   else say((S.jump?.slow > 1 && !S.slowSet ? `Slow motion found: this clip plays ${S.jump.slow}× slower than life, and the result allows for it. ` : '') + (S.test === 'broad' && !S.set.scale ? 'Jump found. Drag the green line onto your tape for an exact distance.' : 'Jump found.') + extra);
 }
 
@@ -186,7 +251,7 @@ function measure() {
   if (!(T > 0)) return null;
   const j = !S.manual.a && !S.manual.b && S.jump && !S.jump.partial ? S.jump : null;
   // Beyond anything a person has done, the marks or the clip speed are wrong, so no number is shown.
-  const no = (what) => ({ hint: `That would be ${what}, which nobody can do. Check both marks, and the clip speed under “Slow motion and frame rate”.`, warn: true });
+  const no = (what) => ({ hint: `That would be ${what}, which nobody can do. Check both marks, and the clip speed under “Clip plays at”.`, warn: true });
   if (S.test === 'vertical') {
     const h = flightHeight(T); if (T > 1.03) return no(fmt('vertical', h).join(' '));
     return { value: h, time: T, facts: [['Time in the air', T.toFixed(3) + ' s'], ['Take-off speed', imp() ? (9.81 * T / 2 / FT).toFixed(1) + ' ft/s' : (9.81 * T / 2).toFixed(2) + ' m/s'], ...(j ? [['Body path says', small(j.travel)]] : []), ['One frame is worth', small(flightHeightError(T, dt))]],
@@ -225,7 +290,7 @@ function results() {
   if (!has) return;
   $('rname').textContent = sprint ? distName(S.dist.sprint) + ' sprint' : t.name; const big = $('big'); big.textContent = '';
   if (r && r.value) { const [n, u] = sprint ? [r.time.toFixed(2), 's'] : fmt(S.test, r.value); big.append(n); if (u) { const e = document.createElement('small'); e.textContent = u; big.append(e); } } else big.textContent = '–';
-  $('rnote').textContent = r ? r.note ?? r.hint : S.busy ? 'Working on it…' : sprint && !follow() && !S.set.gates ? 'Drag the gate lines onto your cones.' : S.marks.b <= S.marks.a ? `${t.b} has to come after ${t.a.toLowerCase()}.` : 'Set both marks to get a result.';
+  $('rnote').textContent = r ? r.note ?? r.hint : S.busy ? 'Working on it…' : !S.scanned ? 'Pick the part to scan first.' : sprint && !follow() && !S.set.gates ? 'Drag the gate lines onto your cones.' : S.marks.b <= S.marks.a ? `${t.b} has to come after ${t.a.toLowerCase()}.` : 'Set both marks to get a result.';
   $('rnote').style.color = r?.warn ? 'var(--warn)' : '';
   $('facts').innerHTML = (r?.facts ?? []).map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join('');
   const run = r?.run, rows = run ? [...run.splits.map(x => [x.name, x.t, '']), ...(run.splits.length || run.est.length ? [[distName(S.dist.sprint), r.time, 'finish']] : []), ...run.est.map(x => [x.name, x.t, 'estimate'])] : [];
@@ -235,7 +300,7 @@ function results() {
   $('save').textContent = S.saved ? 'Saved' : 'Save result'; $('save').disabled = !!S.saved || S.busy > 0;
 }
 $('marks').onclick = e => {
-  const { go, set } = e.target.dataset;
+  const { go, set } = e.target.dataset; if (S.busy && go) return;
   if (go) show(frameAt(S.marks[go]));
   if (set) { token += S.busy ? 1 : 0; S.marks[set] = S.now ?? v.currentTime; S.manual[set] = true; S.saved = false; if (S.test === 'broad') footMarks(); say(`${TESTS[S.test][set]} set to this frame.`); progress(null); paint(); results(); }
 };
@@ -243,6 +308,8 @@ $('marks').onclick = e => {
 // ---------- overlay
 const BONES = [[11, 12], [23, 24], [11, 23], [12, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [27, 29], [28, 30], [11, 13], [13, 15], [12, 14], [14, 16]];
 let drag = null;
+// Once a part has been scanned the slider covers just that part.
+const view = () => S.scanned && S.trim ? S.trim : { a: 0, b: S.clip.dur };
 function paint() {
   if (!S.clip) return;
   const { W, H } = S.clip, k = W / (over.clientWidth || W), g = S.geo, t = S.now ?? 0, out = [], line = (a, b, c, w, x = '') => `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${c}" stroke-width="${w * k}" stroke-linecap="round" ${x}/>`;
@@ -257,7 +324,7 @@ function paint() {
   if (S.test === 'broad') out.push(line(g.s1, g.s2, '#3ddc6f', 3), knob('s1', g.s1, '#3ddc6f'), knob('s2', g.s2, '#3ddc6f'), word((g.s1.x + g.s2.x) / 2, Math.max(g.s1.y, g.s2.y) + 22 * k > H ? g.s1.y - 12 * k : (g.s1.y + g.s2.y) / 2 + 22 * k, 'your tape'),
     ...(S.marks.a != null ? [knob('toe', g.toe, '#ffffff'), word(g.toe.x, g.toe.y - 16 * k, 'toe'), knob('heel', g.heel, '#ffffff'), word(g.heel.x, g.heel.y - 16 * k, 'heel')] : []));
   over.innerHTML = out.join('');
-  if (!drag) $('seek').value = t / S.clip.dur; $('tc').textContent = (t / S.slow).toFixed(3) + ' s';
+  const vw = view(); if (!drag) $('seek').value = (t - vw.a) / (vw.b - vw.a); $('head').style.left = t / S.clip.dur * 100 + '%'; $('tc').textContent = (t / S.slow).toFixed(3) + ' s';
 }
 const spot = e => { const r = over.getBoundingClientRect(); return { x: clamp((e.clientX - r.left) / r.width, 0, 1) * S.clip.W, y: clamp((e.clientY - r.top) / r.height, 0, 1) * S.clip.H }; };
 function loupe(p) {
@@ -281,7 +348,7 @@ function touched(h) { S.saved = false; if (h[0] === 'g') { S.set.gates = true; a
 // ---------- playback
 const nudge = n => show((S.now ?? 0) + S.dt * (n + .5));
 $('back').onclick = () => nudge(-1); $('fwd').onclick = () => nudge(1);
-$('seek').oninput = e => show(e.target.value * S.clip.dur);
+$('seek').oninput = e => { const w = view(); peek(w.a + e.target.value * (w.b - w.a)); };
 function tick() { if (v.paused || !S.clip) return; S.now = v.currentTime; paint(); requestAnimationFrame(tick); }
 v.onplay = () => { if (S.clip) { $('play').textContent = 'Pause'; tick(); } }; v.onpause = () => $('play').textContent = 'Play';
 $('play').onclick = () => { if (v.paused) { v.playbackRate = S.slow > 1 ? 1 : .5; v.play().catch(() => {}); } else v.pause(); };
@@ -317,7 +384,7 @@ async function shoot() {
   const type = (safari ? kinds.reverse() : kinds).find(t => MediaRecorder.isTypeSupported(t)), parts = [];
   try { recorder = new MediaRecorder(cam, { mimeType: type, videoBitsPerSecond: 8e6, videoKeyFrameIntervalDuration: 500 }); } catch { closeCam(); return say('This browser cannot record. Film with your camera app and choose the clip.', true); }
   recorder.ondataavailable = e => e.data.size && parts.push(e.data);
-  recorder.onstop = () => { clearInterval(clock); beep(520, .3); $('slow').value = '1'; S.slowSet = 1; openClip(new Blob(parts, { type: recorder?.mimeType || type })); };
+  recorder.onstop = () => { clearInterval(clock); beep(520, .3); $('slow').value = '1'; S.slowSet = 1; openClip(new Blob(parts, { type: recorder?.mimeType || type }), true); };
   const t0 = performance.now(), len = +$('len').value; recorder.start(); $('shoot').textContent = 'Stop now'; $('rec').hidden = false;
   const clock = setInterval(() => { if (my !== shooting) return clearInterval(clock); const s = (performance.now() - t0) / 1000; $('rec').textContent = 'Recording ' + Math.max(0, len - s).toFixed(1) + ' s'; if (s >= len && recorder.state === 'recording') recorder.stop(); }, 100);
 }
@@ -387,7 +454,7 @@ function layout() {
   const t = TESTS[S.test], busy = S.busy > 0;
   document.body.classList.toggle('live', !!S.clip || !!cam); $('giant').textContent = t.name; $('intro').textContent = S.test === 'sprint' ? 'Film a run between two cones, from 10 m to 100 m. The app follows the body, times it from start to finish, and gives you your time, splits and speed.' : 'Film a jump. The app follows the body, finds the moment the feet leave and touch the floor, and gives you the ' + (S.test === 'broad' ? 'distance.' : 'height.');
   for (const k in TESTS) { $('tab-' + k).setAttribute('aria-selected', k === S.test); $('tab-' + k).disabled = busy; }
-  over.hidden = !S.clip; over.toggleAttribute('hidden', !S.clip); $('steps').hidden = !S.clip; $('live').hidden = !cam; $('source').hidden = !!cam; $('again').hidden = !S.clip; $('again').disabled = $('slow').disabled = $('fps').disabled = busy;
+  over.hidden = !S.clip; over.toggleAttribute('hidden', !S.clip); $('steps').hidden = !S.clip; $('live').hidden = !cam; $('source').hidden = !!cam; $('trim').hidden = !S.clip; $('again').textContent = follow() ? 'Use this part' : S.scanned ? 'Scan again' : 'Scan this part'; $('fromhere').disabled = $('tohere').disabled = $('again').disabled = $('slow').disabled = $('fps').disabled = busy;
   $('steps').querySelectorAll('button,input').forEach(b => b.disabled = busy);
   if (!S.clip && !cam) { v.hidden = true; $('scene').style.display = ''; $('stage').style.aspectRatio = $('stage').style.width = ''; }
   $('scene').innerHTML = scenes[S.test](distName(S.dist.sprint)); $('scene').setAttribute('aria-label', `How to frame a ${t.name.toLowerCase()} from the side`);
@@ -398,18 +465,19 @@ function layout() {
   $('planhint').textContent = follow() ? 'You set the start and finish by hand. Works for any distance.' : S.dist.sprint > 45 ? 'Both cones have to fit in one still shot, which makes the runner very small at this distance. Following the runner is usually better.' : 'Shorter distances become splits. Longer ones are estimated from the run when it starts from a standstill.';
   $('distbox').hidden = sprint ? !own : !t.lab; if (t.lab) { const [f, u] = imp() ? DU() : [1, 'metres']; $('distlab').textContent = `${t.lab} (${u})`; if (document.activeElement !== $('dist')) $('dist').value = +(S.dist[S.test] / f).toFixed(3); }
   $('cam').textContent = S.clip ? 'Record another' : 'Use this device’s camera';
-  results(); paint();
+  $('cap').textContent = `Longest part scanned for ${S.test === 'sprint' ? distName(S.dist.sprint) : 'a jump'}: ${secs(cap())}${S.test === 'sprint' ? '' : ' of clip'}. Longer videos are fine, you pick the part to scan.`;
+  drawTrim(); results(); paint();
 }
 for (const k in TESTS) $('tab-' + k).onclick = () => {
-  if (S.test === k) return; S.test = k; store.set('test', k); S.marks = {}; S.manual = {}; S.set = {}; S.saved = false; if (S.clip) { defaults(); if (k === 'sprint' ? S.samples.length || follow() : S.jump) { autoMarks(); if (S.samples.length) report(); } else { layout(); log(); return analyse(); } } layout(); log();
+  if (S.test === k) return; S.test = k; store.set('test', k); S.marks = {}; S.manual = {}; S.set = {}; S.saved = false; if (S.clip) { defaults(); if (k === 'sprint' ? S.samples.length || follow() : S.jump) { fitTrim(); autoMarks(); if (S.samples.length) report(); } else { S.scanned = false; S.samples = []; fitTrim(); say('Pick the part to scan.'); } } layout(); log();
 };
 $('units').value = S.units; $('units').onchange = e => { S.units = e.target.value; store.set('units', S.units); layout(); log(); };
-$('dist').oninput = e => { S.dist[S.test] = e.target.value * (imp() ? DU()[0] : 1); store.set('dist', S.dist); S.saved = false; if (S.clip && S.test === 'sprint') { autoMarks(); paint(); } results(); };
-$('chips').onclick = e => { const m = e.target.dataset.m; if (!m) return; S.own = m === 'own'; if (!S.own) { S.dist.sprint = +m; store.set('dist', S.dist); } S.saved = false; if (S.clip) autoMarks(); layout(); if (S.own) $('dist').focus(); };
-$('film').onchange = e => { S.film = e.target.value; store.set('film', S.film); S.saved = false; if (S.clip) { S.marks = {}; S.manual = {}; analyse(); } else layout(); };
+$('dist').oninput = e => { S.dist[S.test] = e.target.value * (imp() ? DU()[0] : 1); store.set('dist', S.dist); S.saved = false; if (S.clip && S.test === 'sprint') { autoMarks(); if (!S.scanned) replan(); paint(); } results(); };
+$('chips').onclick = e => { const m = e.target.dataset.m; if (!m) return; S.own = m === 'own'; if (!S.own) { S.dist.sprint = +m; store.set('dist', S.dist); } S.saved = false; if (S.clip) { autoMarks(); if (!S.scanned) replan(); } layout(); if (S.own) $('dist').focus(); };
+$('film').onchange = e => { S.film = e.target.value; store.set('film', S.film); S.saved = false; if (S.clip) { S.marks = {}; S.manual = {}; S.run = null; if (follow() && S.scanned) analyse(); else if (S.samples.length) { autoMarks(); report(); } else { S.scanned = false; say('Pick the part to scan.'); } } layout(); };
 $('clock').onchange = e => { S.clock = e.target.value; store.set('clock', S.clock); S.saved = false; if (S.clip) { autoMarks(); report(); } layout(); };
-$('slow').onchange = e => { S.slowSet = +e.target.value; S.saved = false; if (S.clip) analyse(); };
-$('fps').onchange = e => { S.dt = +e.target.value ? 1 / e.target.value : S.autoDt ?? 1 / 30; if (S.clip) analyse(); };
+$('slow').onchange = e => { S.slowSet = +e.target.value; S.saved = false; replan(); if (S.clip && S.scanned) analyse(); else { S.slow = S.slowSet || 1; layout(); } };
+$('fps').onchange = e => { S.dt = +e.target.value ? 1 / e.target.value : S.autoDt ?? 1 / 30; if (S.clip && S.scanned) analyse(); };
 $('athlete').value = store.get('athlete', '');
 new ResizeObserver(() => { paint(); if (S.clip) results(); }).observe($('stage'));
 layout();
