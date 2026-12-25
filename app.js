@@ -452,7 +452,7 @@ $('csv').onclick = async () => {
 const DU = () => S.test === 'sprint' ? [.9144, 'yards'] : [FT, 'feet'];
 function layout() {
   const t = TESTS[S.test], busy = S.busy > 0;
-  document.body.classList.toggle('live', !!S.clip || !!cam); $('giant').textContent = t.name; $('intro').textContent = S.test === 'sprint' ? 'Film a run between two cones, from 10 m to 100 m. The app follows the body, times it from start to finish, and gives you your time, splits and speed.' : 'Film a jump. The app follows the body, finds the moment the feet leave and touch the floor, and gives you the ' + (S.test === 'broad' ? 'distance.' : 'height.');
+  document.body.classList.toggle('live', !!S.clip || !!cam); $('giant').textContent = t.name; $('intro').textContent = S.test === 'sprint' ? 'Every run starts at 0. Pick how far it goes, such as 20 m, 40 yards or 100 m, and put a cone at the start and the finish. The app follows the body, times it from start to finish, and gives you your time, splits and speed.' : 'Film a jump. The app follows the body, finds the moment the feet leave and touch the floor, and gives you the ' + (S.test === 'broad' ? 'distance.' : 'height.');
   for (const k in TESTS) { $('tab-' + k).setAttribute('aria-selected', k === S.test); $('tab-' + k).disabled = busy; }
   over.hidden = !S.clip; over.toggleAttribute('hidden', !S.clip); $('steps').hidden = !S.clip; $('live').hidden = !cam; $('source').hidden = !!cam; $('trim').hidden = !S.clip; $('again').textContent = follow() ? 'Use this part' : S.scanned ? 'Scan again' : 'Scan this part'; $('fromhere').disabled = $('tohere').disabled = $('again').disabled = $('slow').disabled = $('fps').disabled = busy;
   $('steps').querySelectorAll('button,input').forEach(b => b.disabled = busy);
